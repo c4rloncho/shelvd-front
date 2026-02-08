@@ -9,7 +9,7 @@ import DeleteConfirmDialog from "@/components/DeleteConfirmDialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { Dialog, DialogContent } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useAuth } from "@/context/AuthContext";
@@ -357,9 +357,9 @@ export default function Home() {
               <div className="text-center space-y-5">
                 {/* Título principal */}
                 <div className="space-y-3">
-                  <h3 className="text-2xl font-bold bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-500 bg-clip-text text-transparent">
+                  <DialogTitle className="text-2xl font-bold bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-500 bg-clip-text text-transparent">
                     Subiendo tu libro
-                  </h3>
+                  </DialogTitle>
 
                   {/* Indicador de puntos animados */}
                   <div className="flex items-center justify-center gap-1.5">

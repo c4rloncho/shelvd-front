@@ -1,5 +1,5 @@
 "use client";
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import { Document, Page, pdfjs } from "react-pdf";
 import { Button } from "@/components/ui/button";
 import { ZoomIn, ZoomOut, RotateCw } from "lucide-react";
@@ -21,13 +21,22 @@ export default function PDFViewer({
   const [rotation, setRotation] = useState<number>(0);
   const containerRef = useRef<HTMLDivElement>(null);
 
-  // Configurar el worker de PDF.js en el cliente
+  // Refs para evitar closures stale en event handlers
+  const pageRef = useRef(pageNumber);
+  const numPagesRef = useRef(numPages);
+  const scaleRef = useRef(scale);
+
+  pageRef.current = pageNumber;
+  numPagesRef.current = numPages;
+  scaleRef.current = scale;
+
+  // Configurar el worker de PDF.js
   useEffect(() => {
-    // Intentar usar el worker local primero
     const workerUrl = `${window.location.origin}/pdf-worker/pdf.worker.min.mjs`;
     pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
   }, []);
 
+  // Notificar cambios de página al padre
   useEffect(() => {
     if (onPageChange && numPages > 0) {
       onPageChange(pageNumber, numPages);
@@ -36,91 +45,99 @@ export default function PDFViewer({
 
   // Resetear scroll al cambiar de página
   useEffect(() => {
-    containerRef.current?.scrollTo({ top: 0, behavior: 'auto' });
+    containerRef.current?.scrollTo({ top: 0, behavior: "auto" });
   }, [pageNumber]);
 
   function onDocumentLoadSuccess({ numPages }: { numPages: number }) {
     setNumPages(numPages);
   }
 
-  const goToPrevPage = () => {
+  const goToPrevPage = useCallback(() => {
     setPageNumber((prev) => Math.max(1, prev - 1));
-  };
+  }, []);
 
-  const goToNextPage = () => {
-    setPageNumber((prev) => Math.min(numPages, prev + 1));
-  };
+  const goToNextPage = useCallback(() => {
+    setPageNumber((prev) => {
+      if (numPagesRef.current === 0) return prev;
+      return Math.min(numPagesRef.current, prev + 1);
+    });
+  }, []);
 
-  const zoomIn = () => {
+  const zoomIn = useCallback(() => {
     setScale((prev) => Math.min(3.0, prev + 0.2));
-  };
+  }, []);
 
-  const zoomOut = () => {
+  const zoomOut = useCallback(() => {
     setScale((prev) => Math.max(0.5, prev - 0.2));
-  };
+  }, []);
 
-  const rotate = () => {
+  const rotate = useCallback(() => {
     setRotation((prev) => (prev + 90) % 360);
-  };
+  }, []);
 
-  // Manejar scroll para navegación de páginas
+  // Navegación por click en los espacios vacíos
+  const handleContainerClick = useCallback(
+    (e: React.MouseEvent<HTMLDivElement>) => {
+      // Ignorar clicks en elementos interactivos
+      const target = e.target as HTMLElement;
+      if (target.closest("button, input, a, select, textarea, canvas")) return;
+
+      const rect = e.currentTarget.getBoundingClientRect();
+      const clickX = e.clientX - rect.left;
+      const width = rect.width;
+
+      // 30% izquierdo = anterior, 30% derecho = siguiente
+      if (clickX < width * 0.3) {
+        goToPrevPage();
+      } else if (clickX > width * 0.7) {
+        goToNextPage();
+      }
+    },
+    [goToPrevPage, goToNextPage]
+  );
+
+  // Scroll para navegación de páginas
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
 
-    let scrollTimeout: NodeJS.Timeout | null = null;
-    let isScrolling = false;
+    let blocked = false;
 
     const handleWheel = (event: WheelEvent) => {
-      // Solo procesar scroll si no estamos ya en medio de un cambio de página
-      if (isScrolling) return;
+      if (blocked) return;
 
-      const scrollTop = container.scrollTop;
-      const scrollHeight = container.scrollHeight;
-      const clientHeight = container.clientHeight;
-
+      const { scrollTop, scrollHeight, clientHeight } = container;
       const atTop = scrollTop === 0;
-      const atBottom = Math.abs(scrollHeight - clientHeight - scrollTop) < 1;
+      const atBottom = Math.abs(scrollHeight - clientHeight - scrollTop) < 2;
 
-      // Si estamos con zoom y hay contenido que scrollear
-      if (scale !== 1.0 && scrollHeight > clientHeight) {
-        // Si scrolleamos hacia abajo y NO estamos al final, permitir scroll normal
-        if (event.deltaY > 0 && !atBottom) {
-          return; // Permitir scroll normal
-        }
-        // Si scrolleamos hacia arriba y NO estamos al inicio, permitir scroll normal
-        if (event.deltaY < 0 && !atTop) {
-          return; // Permitir scroll normal
-        }
+      // Si hay zoom y contenido scrolleable, dejar scroll normal
+      if (scaleRef.current !== 1.0 && scrollHeight > clientHeight + 1) {
+        if (event.deltaY > 0 && !atBottom) return;
+        if (event.deltaY < 0 && !atTop) return;
       }
 
-      // Si llegamos aquí, cambiar de página
       event.preventDefault();
 
-      if (event.deltaY > 0 && pageNumber < numPages) {
-        // Scroll hacia abajo = página siguiente
-        goToNextPage();
-      } else if (event.deltaY < 0 && pageNumber > 1) {
-        // Scroll hacia arriba = página anterior
-        goToPrevPage();
+      const page = pageRef.current;
+      const total = numPagesRef.current;
+
+      if (event.deltaY > 0 && page < total) {
+        setPageNumber(page + 1);
+      } else if (event.deltaY < 0 && page > 1) {
+        setPageNumber(page - 1);
       }
 
-      isScrolling = true;
-      if (scrollTimeout) clearTimeout(scrollTimeout);
-      scrollTimeout = setTimeout(() => {
-        isScrolling = false;
-      }, 300);
+      blocked = true;
+      setTimeout(() => {
+        blocked = false;
+      }, 400);
     };
 
     container.addEventListener("wheel", handleWheel, { passive: false });
+    return () => container.removeEventListener("wheel", handleWheel);
+  }, []);
 
-    return () => {
-      container.removeEventListener("wheel", handleWheel);
-      if (scrollTimeout) clearTimeout(scrollTimeout);
-    };
-  }, [pageNumber, numPages, scale]);
-
-  // Manejar teclas de flechas
+  // Teclas de flechas
   useEffect(() => {
     const handleKeyPress = (e: KeyboardEvent) => {
       if (e.key === "ArrowRight" || e.key === "ArrowDown") {
@@ -136,7 +153,7 @@ export default function PDFViewer({
 
     window.addEventListener("keydown", handleKeyPress);
     return () => window.removeEventListener("keydown", handleKeyPress);
-  }, [numPages, pageNumber]);
+  }, [goToNextPage, goToPrevPage, zoomIn, zoomOut]);
 
   return (
     <div className="flex flex-col h-full">
@@ -157,10 +174,11 @@ export default function PDFViewer({
         </Button>
       </div>
 
-      {/* Visor del PDF */}
+      {/* Visor del PDF - click en los espacios vacíos navega */}
       <div
         ref={containerRef}
-        className="flex-1 overflow-auto bg-secondary/20 flex items-start justify-center p-4"
+        className="flex-1 overflow-auto bg-secondary/20 flex items-start justify-center p-4 cursor-pointer"
+        onClick={handleContainerClick}
       >
         <Document
           file={file}
